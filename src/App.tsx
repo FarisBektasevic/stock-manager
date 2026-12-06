@@ -2,6 +2,7 @@ import { useState, useCallback } from 'react'
 import { SkuSearch } from './components/SkuSearch'
 import { VariationTable } from './components/VariationTable'
 import { SkuManagerTable } from './components/SkuManagerTable'
+import { PriceEditor } from './components/PriceEditor'
 import type {
   VariationRow,
   GetVariationsResponse,
@@ -9,14 +10,17 @@ import type {
   GetSkuVariationsResponse,
   SkuVariationRow,
   SkuUpdateResponse,
+  GetPriceResponse,
+  UpdatePriceResponse,
 } from './types'
 import './App.css'
 
 const WEBHOOK_GET = import.meta.env.VITE_WEBHOOK_GET_VARIATIONS as string
 const WEBHOOK_UPDATE = import.meta.env.VITE_WEBHOOK_UPDATE_STOCK as string
 const WEBHOOK_UPDATE_SKU = import.meta.env.VITE_WEBHOOK_UPDATE_SKU as string
+const WEBHOOK_UPDATE_PRICE = import.meta.env.VITE_WEBHOOK_UPDATE_PRICE as string
 
-type AppMode = 'home' | 'stock' | 'sku'
+type AppMode = 'home' | 'stock' | 'sku' | 'price'
 
 type StockState =
   | { phase: 'idle' }
@@ -30,10 +34,25 @@ type SkuState =
   | { phase: 'error'; message: string }
   | { phase: 'results'; productName: string; productId: number; rows: SkuVariationRow[] }
 
+type PriceState =
+  | { phase: 'idle' }
+  | { phase: 'loading' }
+  | { phase: 'error'; message: string }
+  | {
+      phase: 'results'
+      productName: string
+      productId: number
+      regularPrice: string
+      salePrice: string
+      updateStatus: 'idle' | 'success' | 'error'
+      statusMessage?: string
+    }
+
 export default function App() {
   const [mode, setMode] = useState<AppMode>('home')
   const [stockState, setStockState] = useState<StockState>({ phase: 'idle' })
   const [skuState, setSkuState] = useState<SkuState>({ phase: 'idle' })
+  const [priceState, setPriceState] = useState<PriceState>({ phase: 'idle' })
   const [updating, setUpdating] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
 
@@ -46,6 +65,7 @@ export default function App() {
     setMode('home')
     setStockState({ phase: 'idle' })
     setSkuState({ phase: 'idle' })
+    setPriceState({ phase: 'idle' })
   }
 
   // === STOCK HANDLERS ===
@@ -109,7 +129,7 @@ export default function App() {
       .map((r) => ({ sku: r.sku, quantity: Number(r.inputValue) }))
 
     if (updates.length === 0) {
-      showToast('Nisi promijenio nijednu vrijednost!')
+      showToast('Nisi promenio nijednu vrednost!')
       return
     }
 
@@ -265,6 +285,81 @@ export default function App() {
     }
   }, [skuState])
 
+  // === PRICE HANDLERS ===
+
+  const handlePriceSearch = useCallback(async (sku: string) => {
+    setPriceState({ phase: 'loading' })
+    try {
+      const res = await fetch(WEBHOOK_GET, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sku, mode: 'price' }),
+      })
+      const data: GetPriceResponse = await res.json()
+
+      if (!data.success || !data.product_id) {
+        setPriceState({ phase: 'error', message: data.message ?? 'Proizvod nije pronađen.' })
+        return
+      }
+
+      setPriceState({
+        phase: 'results',
+        productName: data.product_name ?? sku,
+        productId: data.product_id,
+        regularPrice: data.regular_price ?? '',
+        salePrice: data.sale_price ?? '',
+        updateStatus: 'idle',
+      })
+    } catch {
+      setPriceState({ phase: 'error', message: 'Greška pri komunikaciji sa serverom.' })
+    }
+  }, [])
+
+  const handlePriceUpdate = useCallback(async (newRegular: string, newSale: string) => {
+    if (priceState.phase !== 'results') return
+
+    setUpdating(true)
+    try {
+      const body: Record<string, string | number> = { product_id: priceState.productId }
+      if (newRegular !== '') body.regular_price = newRegular
+      if (newSale !== '') body.sale_price = newSale
+
+      const res = await fetch(WEBHOOK_UPDATE_PRICE, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      const data: UpdatePriceResponse = await res.json()
+
+      if (!data.success) {
+        setPriceState((prev) => {
+          if (prev.phase !== 'results') return prev
+          return { ...prev, updateStatus: 'error', statusMessage: data.message ?? 'Greška' }
+        })
+        return
+      }
+
+      setPriceState((prev) => {
+        if (prev.phase !== 'results') return prev
+        return {
+          ...prev,
+          regularPrice: data.regular_price ?? prev.regularPrice,
+          salePrice: data.sale_price ?? prev.salePrice,
+          updateStatus: 'success',
+          statusMessage: undefined,
+        }
+      })
+      showToast('✓ Cena ažurirana')
+    } catch {
+      setPriceState((prev) => {
+        if (prev.phase !== 'results') return prev
+        return { ...prev, updateStatus: 'error', statusMessage: 'Greška pri slanju podataka!' }
+      })
+    } finally {
+      setUpdating(false)
+    }
+  }, [priceState])
+
   return (
     <div className="app">
       <main className="app__main">
@@ -279,6 +374,9 @@ export default function App() {
               </button>
               <button className="btn btn--sku home-menu__btn" onClick={() => setMode('sku')}>
                 UPRAVLJANJE SKU-ova
+              </button>
+              <button className="btn btn--price home-menu__btn" onClick={() => setMode('price')}>
+                UPRAVLJANJE CENAMA
               </button>
             </div>
           </div>
@@ -327,6 +425,31 @@ export default function App() {
                 onSkuEdit={handleSkuRowEdit}
                 onApply={handleSkuApply}
                 applying={updating}
+              />
+            )}
+          </>
+        )}
+
+        {mode === 'price' && (
+          <>
+            <SkuSearch onSearch={handlePriceSearch} loading={priceState.phase === 'loading'} onBack={goHome} />
+            {priceState.phase === 'loading' && (
+              <div className="status-box status-box--loading">
+                <span className="blink">█</span> PRETRAŽUJEM...
+              </div>
+            )}
+            {priceState.phase === 'error' && (
+              <div className="status-box status-box--error">✗ {priceState.message}</div>
+            )}
+            {priceState.phase === 'results' && (
+              <PriceEditor
+                productName={priceState.productName}
+                regularPrice={priceState.regularPrice}
+                salePrice={priceState.salePrice}
+                onUpdate={handlePriceUpdate}
+                updating={updating}
+                updateStatus={priceState.updateStatus}
+                statusMessage={priceState.statusMessage}
               />
             )}
           </>

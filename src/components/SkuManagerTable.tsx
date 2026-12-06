@@ -67,7 +67,7 @@ export function SkuManagerTable({
           onClick={onApply}
           disabled={applying || selectedCount === 0}
         >
-          {applying ? '[ AŽURIRANJE... ]' : `[ PRIMIJENI ODABRANE ]`}
+          {applying ? '[ AŽURIRANJE... ]' : `[ PRIMENI ODABRANE ]`}
         </button>
       </div>
     </div>

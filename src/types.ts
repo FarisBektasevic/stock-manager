@@ -72,3 +72,21 @@ export interface SkuVariationRow extends SkuVariation {
   status: RowStatus
   statusMessage?: string
 }
+
+// --- Price Manager types ---
+
+export interface GetPriceResponse {
+  success: boolean
+  product_id?: number
+  product_name?: string
+  regular_price?: string
+  sale_price?: string
+  message?: string
+}
+
+export interface UpdatePriceResponse {
+  success: boolean
+  regular_price?: string
+  sale_price?: string
+  message?: string
+}
